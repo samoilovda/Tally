@@ -63,3 +63,7 @@ open build/Tally.app
 При запуске без песочницы (`swift run Tally`) данные сохраняются в `~/Library/Application Support/Tally/`.
 
 Курсы загружаются с `https://open.er-api.com/v6/latest/USD` не чаще раза в сутки или вручную; переключатель «Обновлять курсы» в настройках полностью отключает сетевые запросы.
+
+## Лицензия
+
+[MIT](LICENSE)
