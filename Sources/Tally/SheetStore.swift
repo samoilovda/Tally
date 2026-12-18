@@ -92,10 +92,19 @@ final class SheetStore {
                     loadSelectedSheetContent()
                 }
             } catch {
-                // Do NOT overwrite unreadable sheets.json!
-                self.indexWasUnreadable = true
-                self.storageError = "Файл списка листов повреждён и не был перезаписан. Восстановлены найденные файлы."
-                recoverSheetsFromDisk()
+                // Never overwrite an unreadable sheets.json: move it aside, then rebuild the index,
+                // so renames and the sheet order are saved again from now on.
+                let backup = baseDirectory.appendingPathComponent(
+                    "sheets.json.corrupt-\(Int(Date().timeIntervalSince1970))", isDirectory: false)
+                if (try? fm.moveItem(at: indexFileURL, to: backup)) != nil {
+                    self.storageError = "Файл списка листов повреждён, сохранён как \(backup.lastPathComponent). Восстановлены найденные листы."
+                    recoverSheetsFromDisk()
+                    saveIndexIfSafe()
+                } else {
+                    self.indexWasUnreadable = true
+                    self.storageError = "Файл списка листов повреждён и не был перезаписан. Восстановлены найденные файлы."
+                    recoverSheetsFromDisk()
+                }
             }
         } else {
             createInitialSheet()
@@ -105,13 +114,18 @@ final class SheetStore {
     private func recoverSheetsFromDisk() {
         let fm = FileManager.default
         let files = (try? fm.contentsOfDirectory(at: sheetsDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        var recovered: [SheetMetadata] = []
+        var found: [(id: UUID, modified: Date)] = []
         for url in files where url.pathExtension == "txt" {
             let stem = url.deletingPathExtension().lastPathComponent
             if let uuid = UUID(uuidString: stem) {
                 let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-                recovered.append(SheetMetadata(id: uuid, title: "Лист \(recovered.count + 1)", createdAt: mod, updatedAt: mod))
+                found.append((uuid, mod))
             }
+        }
+        // Number the sheets oldest first, so names don't depend on the directory listing order.
+        found.sort { ($0.modified, $0.id.uuidString) < ($1.modified, $1.id.uuidString) }
+        let recovered = found.enumerated().map { offset, item in
+            SheetMetadata(id: item.id, title: "Лист \(offset + 1)", createdAt: item.modified, updatedAt: item.modified)
         }
         if recovered.isEmpty {
             let id = UUID()
