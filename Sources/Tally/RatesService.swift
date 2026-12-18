@@ -8,18 +8,25 @@ final class RatesService {
     static let endpointURL = URL(string: "https://open.er-api.com/v6/latest/USD")!
     static let sourceDisplayURL = URL(string: "https://www.exchangerate-api.com")!
     static let maxPayloadBytes = 512_000
-    static let refreshIntervalSeconds: TimeInterval = 24 * 60 * 60
+    nonisolated static let refreshIntervalSeconds: TimeInterval = 24 * 60 * 60
+    /// After a failed attempt, wait this long before the next automatic one.
+    nonisolated static let retryIntervalSeconds: TimeInterval = 15 * 60
     private static let autoUpdateDefaultsKey = "Tally.autoUpdateRates"
 
     private(set) var rates: CurrencyRates = .empty
     private(set) var lastFetchedAt: Date? = nil
     private(set) var isLoading: Bool = false
     private(set) var statusMessage: String? = nil
+    private var lastAttemptAt: Date? = nil
+    private var fetchTask: Task<Void, Never>? = nil
 
     var autoUpdateEnabled: Bool {
         didSet {
             UserDefaults.standard.set(autoUpdateEnabled, forKey: Self.autoUpdateDefaultsKey)
             if !autoUpdateEnabled {
+                // Kill-switch: also drop a request that is already in flight.
+                fetchTask?.cancel()
+                fetchTask = nil
                 statusMessage = "Обновление курсов отключено"
             } else {
                 statusMessage = nil
@@ -31,7 +38,7 @@ final class RatesService {
     private let cacheFileURL: URL
     private let session: URLSession
 
-    init(baseDirectory: URL? = nil) {
+    init(baseDirectory: URL? = nil, session: URLSession? = nil) {
         let dir: URL
         if let baseDirectory {
             dir = baseDirectory
@@ -55,7 +62,7 @@ final class RatesService {
         config.httpCookieAcceptPolicy = .never
         config.httpShouldSetCookies = false
         config.urlCache = nil
-        self.session = URLSession(configuration: config)
+        self.session = session ?? URLSession(configuration: config)
 
         loadCache()
     }
@@ -93,13 +100,25 @@ final class RatesService {
     }
 
     func refreshIfStale() {
-        guard autoUpdateEnabled else { return }
-        if let lastFetchedAt, Date().timeIntervalSince(lastFetchedAt) < Self.refreshIntervalSeconds {
+        guard autoUpdateEnabled, fetchTask == nil else { return }
+        guard Self.shouldRefresh(now: Date(), lastFetchedAt: lastFetchedAt, lastAttemptAt: lastAttemptAt) else {
             return
         }
-        Task {
-            await fetchRatesNow()
+        fetchTask = Task { [weak self] in
+            await self?.fetchRatesNow()
+            self?.fetchTask = nil
         }
+    }
+
+    /// Daily refresh, but no more than one automatic retry per `retryIntervalSeconds` after a failure
+    /// (the window is shown often, and offline every show used to start a new 10-second request).
+    /// A fetch date in the future (clock moved back) counts as stale instead of fresh forever.
+    nonisolated static func shouldRefresh(now: Date, lastFetchedAt: Date?, lastAttemptAt: Date?) -> Bool {
+        if let lastAttemptAt, lastAttemptAt <= now, now.timeIntervalSince(lastAttemptAt) < retryIntervalSeconds {
+            return false
+        }
+        guard let lastFetchedAt, lastFetchedAt <= now else { return true }
+        return now.timeIntervalSince(lastFetchedAt) >= refreshIntervalSeconds
     }
 
     func fetchRatesNow() async {
@@ -111,6 +130,7 @@ final class RatesService {
         guard !isLoading else { return }
 
         isLoading = true
+        lastAttemptAt = Date()
         statusMessage = "Обновление курсов…"
         defer { isLoading = false }
 
@@ -120,6 +140,12 @@ final class RatesService {
 
         do {
             let (data, response) = try await session.data(for: request)
+
+            // The switch may have been turned off while the request was in flight.
+            guard autoUpdateEnabled, !Task.isCancelled else {
+                statusMessage = "Обновление курсов отключено"
+                return
+            }
 
             guard let http = response as? HTTPURLResponse else {
                 statusMessage = "Некорректный ответ сервера"
@@ -152,7 +178,9 @@ final class RatesService {
             self.lastFetchedAt = now
             self.statusMessage = "Курсы обновлены"
         } catch {
-            if hasRates {
+            if !autoUpdateEnabled {
+                statusMessage = "Обновление курсов отключено"
+            } else if hasRates {
                 statusMessage = "Нет сети — используются сохранённые курсы"
             } else {
                 statusMessage = "Не удалось загрузить курсы"
