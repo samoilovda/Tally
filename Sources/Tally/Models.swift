@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import Foundation
 import TallyCore
@@ -34,6 +35,19 @@ struct HotKeyConfig: Codable, Equatable, Sendable {
         keyCode: UInt32(kVK_Space),
         carbonModifiers: UInt32(controlKey | optionKey)
     )
+
+    /// Carbon modifier mask for a recorded shortcut, or nil when it has no ⌃, ⌥ or ⌘:
+    /// a global hotkey with no modifier or Shift alone would swallow ordinary typing in every app.
+    static func carbonModifiers(for flags: NSEvent.ModifierFlags) -> UInt32? {
+        let flags = flags.intersection([.control, .option, .shift, .command])
+        guard !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
+        var mods: UInt32 = 0
+        if flags.contains(.control) { mods |= UInt32(controlKey) }
+        if flags.contains(.option) { mods |= UInt32(optionKey) }
+        if flags.contains(.shift) { mods |= UInt32(shiftKey) }
+        if flags.contains(.command) { mods |= UInt32(cmdKey) }
+        return mods
+    }
 
     var displayString: String {
         var parts: [String] = []

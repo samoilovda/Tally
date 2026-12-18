@@ -145,17 +145,11 @@ struct SettingsView: View {
                 stopRecording()
                 return nil
             }
-            let flags = event.modifierFlags.intersection([.control, .option, .shift, .command])
-            // Require at least one modifier so single letters aren't hijacked globally
-            guard !flags.isEmpty else {
+            // Require ⌃, ⌥ or ⌘ so plain or Shift-only letters aren't hijacked globally
+            guard let carbonMods = HotKeyConfig.carbonModifiers(for: event.modifierFlags) else {
                 NSSound.beep()
                 return nil
             }
-            var carbonMods: UInt32 = 0
-            if flags.contains(.control) { carbonMods |= UInt32(controlKey) }
-            if flags.contains(.option) { carbonMods |= UInt32(optionKey) }
-            if flags.contains(.shift) { carbonMods |= UInt32(shiftKey) }
-            if flags.contains(.command) { carbonMods |= UInt32(cmdKey) }
 
             let newConfig = HotKeyConfig(keyCode: UInt32(event.keyCode), carbonModifiers: carbonMods)
             stopRecording()
