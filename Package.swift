@@ -29,6 +29,10 @@ let package = Package(
         .testTarget(
             name: "TallyCoreTests",
             dependencies: ["TallyCore"]
+        ),
+        .testTarget(
+            name: "TallyAppTests",
+            dependencies: ["Tally"]
         )
     ]
 )

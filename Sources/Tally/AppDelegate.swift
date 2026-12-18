@@ -157,6 +157,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let window = mainWindow else { return }
         // The app runs for weeks: also catch up after a failed or skipped refresh.
         ratesService.refreshIfStale()
+        // The app has no Dock icon to click: bring a minimized window back from here.
+        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
